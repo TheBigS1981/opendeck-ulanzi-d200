@@ -10,6 +10,9 @@
   weekday* and *with date and weekday*, the modes Ulanzi Studio offers. Date and
   weekday follow OpenDeck's language (English, German, Spanish). These clocks
   don't run on their own, so the plugin restates the time at every minute change.
+- **Key border**: a black border of 4, 8 or 12 pixels around every key, set in
+  the Wide screen action's settings, so pictures don't run into the screen's
+  edge.
 
 ## 1.4.0 — 2026-11-06
 
