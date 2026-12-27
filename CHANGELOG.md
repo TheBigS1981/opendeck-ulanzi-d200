@@ -6,14 +6,20 @@
 
 ### Added
 
-- **Background picture under the clock**: a `wide_background.png` in the
-  plugin's folder is drawn under the clock and gauges.
-- **Short-lived pictures on the wide screen from other programs**: a PNG
-  written to `d200x-wide-overlay.png` in the temp folder is shown for 2.5 s, for
-  example a dial's value while it's turned. See
-  [The wide screen](README.md#the-wide-screen).
-- **Idle file**: every key press and dial event touches `d200x-last-input` in
-  the temp folder, so other programs can tell how long the deck has been idle.
+- **Digital clocks on the wide screen**: *Digital clock*, *with date*, *with
+  weekday* and *with date and weekday*, the modes Ulanzi Studio offers. Date and
+  weekday follow OpenDeck's language (English, German, Spanish). These clocks
+  don't run on their own, so the plugin restates the time at every minute change.
+- **Key border**: a black border of 4, 8 or 12 pixels around every key, set in
+  the Wide screen action's settings, so pictures don't run into the screen's
+  edge.
+- **Background picture on the wide screen**: a `wide_background.png` in the
+  plugin's folder is drawn under the clocks and gauges.
+
+### Security
+
+- **Pillow 13.0.0**, the image library in the release builds, which fixes known
+  security problems in 12.3.0.
 
 ## 1.4.0 — 2026-11-06
 

@@ -247,6 +247,8 @@ modo:
 | Modo | Qué muestra la pantalla |
 |---|---|
 | **Reloj** (por defecto) | el reloj integrado en el dispositivo |
+| **Reloj digital** | un reloj digital grande, como el que ofrece Ulanzi Studio |
+| **Reloj digital con fecha** / **con día de la semana** / **con fecha y día de la semana** | lo mismo, con la fecha y/o el día de la semana debajo |
 | **Monitor del sistema** | indicadores de CPU, RAM y GPU que el plugin actualiza cada 2 s |
 | **Apagada** | negro |
 
@@ -255,30 +257,25 @@ pones **cualquier otra** acción en la tecla 13, la pantalla ancha muestra su
 icono, con bandas negras para que no se deforme. En ambos casos, pulsar la
 pantalla ancha dispara la tecla 13.
 
+Los relojes digitales escriben la fecha y el día de la semana en el idioma de
+OpenDeck (inglés, alemán o español; si no, en inglés).
+
 El monitor del sistema obtiene CPU y RAM del sistema operativo. La carga de la
 GPU sale de `nvidia-smi` en tarjetas NVIDIA, o de `gpu_busy_percent` en tarjetas
 AMD con Linux. Con otras GPU el indicador marca 0.
 
 **Imagen de fondo.** Pon una imagen llamada `wide_background.png` en la carpeta
-del plugin y reinicia OpenDeck: el reloj y los indicadores se dibujan encima.
-Sirve cualquier tamaño; se escala para cubrir la pantalla.
+del plugin y reinicia OpenDeck: los relojes y los indicadores se dibujan encima.
+Sirve cualquier tamaño; se escala y recorta para cubrir la pantalla (458×196).
+Guarda una copia en otro sitio, porque reinstalar el plugin reemplaza su carpeta.
 
-**Imágenes de otros programas.** OpenDeck no da a un plugin ninguna forma de
-mostrar algo un momento en la pantalla ancha (la imagen propia de una ruleta
-nunca llega al deck), así que el plugin vigila un archivo. Escribe un PNG en
-`%TEMP%\d200x-wide-overlay.png` (Windows) o `$TMPDIR/d200x-wide-overlay.png`
-(Linux, normalmente `/tmp`), o en la ruta de `D200X_OVERLAY_FILE`, y se muestra
-en la pantalla ancha durante 2,5 s tras la última escritura; después vuelve el
-reloj. Una imagen cuadrada se centra sobre el fondo; una al menos 1,5 veces más
-ancha que alta llena la pantalla (dibújala a 458×196, el tamaño real del
-panel). Escribe a un nombre temporal y renómbralo, para que nunca se lea un
-archivo a medias. Otro plugin puede usarlo para mostrar el valor de una ruleta
-mientras se gira, o una lista corta.
+### Borde de las teclas
 
-**Tiempo de inactividad.** Cada pulsación de tecla y cada evento de ruleta
-actualiza `%TEMP%\d200x-last-input` (o `D200X_ACTIVITY_FILE`), así que otros
-programas pueden saber cuánto tiempo lleva el deck sin tocarse, por ejemplo para
-volver a la página principal.
+Las imágenes que llenan todo su cuadrado llegan justo hasta el borde de la
+pantalla de la tecla. Los ajustes de la acción **Wide screen** tienen también
+**Borde de las teclas** (ninguno, fino, medio, ancho): un borde negro de 0, 4, 8
+o 12 píxeles alrededor de la imagen de cada tecla, salvo la pantalla ancha. Es
+global, como el modo.
 
 ### Brillo
 
@@ -424,6 +421,9 @@ datos.
 | `requirements-build.txt` | dependencias de compilación fijadas, compartidas por `install.ps1` y la CI |
 | `scripts/package_release.py` | empaqueta el exe en los zips de cada modelo |
 | `.github/workflows/release.yml` | compila y publica las versiones |
+| `.github/workflows/checks.yml` | ejecuta las pruebas en cada pull request |
+| `tests/` | pruebas que no necesitan el dispositivo |
+| `MAINTAINING.md` | guía para revisar, probar y publicar (en inglés) |
 | `install.sh` | script de instalación para Linux |
 | `60-ulanzi-d200x.rules` | regla udev para Linux |
 | `CHANGELOG.es.md` | notas de versión |
@@ -435,8 +435,9 @@ Las versiones las compila GitHub Actions, no el PC de quien desarrolla:
 1. Sube `Version` en `io.github.kastro5.ulanzi-d200.sdPlugin/manifest.json` y añade una
    entrada `## <versión>` a `CHANGELOG.md` (y a `CHANGELOG.es.md`). La entrada
    en inglés se usa como notas de la versión.
-2. Haz commit, crea la etiqueta y súbela:
-   `git tag -a v1.2.3 -m "v1.2.3" && git push origin main v1.2.3`
+2. Intégralo en `main` con un pull request.
+3. Etiqueta el commit integrado y sube la etiqueta (solo puede hacerlo el dueño del repositorio):
+   `git switch main && git pull && git tag -a v1.2.3 -m "v1.2.3" && git push origin v1.2.3`
 
 El [workflow Release](.github/workflows/release.yml) compila el exe en Windows,
 comprueba que arranca, empaqueta los dos zips y publica la versión. Rechaza una

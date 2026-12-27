@@ -6,15 +6,21 @@
 
 ### Añadido
 
-- **Imagen de fondo bajo el reloj**: un `wide_background.png` en la carpeta del
-  plugin se dibuja bajo el reloj y los indicadores.
-- **Imágenes breves en la pantalla ancha desde otros programas**: un PNG
-  escrito en `d200x-wide-overlay.png` en la carpeta temporal se muestra durante
-  2,5 s, por ejemplo el valor de una ruleta mientras se gira. Ver
-  [La pantalla ancha](README.es.md#la-pantalla-ancha).
-- **Archivo de inactividad**: cada pulsación de tecla y cada evento de ruleta
-  actualiza `d200x-last-input` en la carpeta temporal, así que otros programas
-  pueden saber cuánto tiempo lleva el deck sin tocarse.
+- **Relojes digitales en la pantalla ancha**: *Reloj digital*, *con fecha*,
+  *con día de la semana* y *con fecha y día de la semana*, los modos que ofrece
+  Ulanzi Studio. La fecha y el día siguen el idioma de OpenDeck (inglés, alemán,
+  español). Estos relojes no avanzan solos, así que el plugin vuelve a enviar la
+  hora en cada cambio de minuto.
+- **Borde de las teclas**: un borde negro de 4, 8 o 12 píxeles alrededor de cada
+  tecla, en los ajustes de la acción Wide screen, para que las imágenes no
+  lleguen hasta el borde de la pantalla.
+- **Imagen de fondo en la pantalla ancha**: un `wide_background.png` en la carpeta
+  del plugin se dibuja bajo los relojes y los indicadores.
+
+### Seguridad
+
+- **Pillow 13.0.0**, la biblioteca de imágenes de las versiones publicadas, que
+  corrige problemas de seguridad conocidos de la 12.3.0.
 
 ## 1.4.0 — 2026-11-06
 
