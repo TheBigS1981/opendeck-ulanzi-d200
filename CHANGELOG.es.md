@@ -6,6 +6,11 @@
 
 ### Añadido
 
+- **Relojes digitales en la pantalla ancha**: *Reloj digital*, *con fecha*,
+  *con día de la semana* y *con fecha y día de la semana*, los modos que ofrece
+  Ulanzi Studio. La fecha y el día siguen el idioma de OpenDeck (inglés, alemán,
+  español). Estos relojes no avanzan solos, así que el plugin vuelve a enviar la
+  hora en cada cambio de minuto.
 - **Borde de las teclas**: un borde negro de 4, 8 o 12 píxeles alrededor de cada
   tecla, en los ajustes de la acción Wide screen, para que las imágenes no
   lleguen hasta el borde de la pantalla.
