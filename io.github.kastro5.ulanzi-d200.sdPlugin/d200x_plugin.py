@@ -113,15 +113,39 @@ BUNDLE_LAYOUT_ATTEMPTS = 200
 WINDOW_MODE_STATS = 0
 WINDOW_MODE_CLOCK = 1
 WINDOW_MODE_IMAGE = 2
+# Digital clock variants, as Ulanzi Studio sends them (IDs from USBPcap captures
+# in bitfocus/companion-surface-ulanzi-stream-controller). Each takes a suffix
+# after the 12H/24H marker; see _push_window_mode.
+WINDOW_MODE_DATE_TIME_WEEKDAY = 200
+WINDOW_MODE_TIME_WEEKDAY = 201
+WINDOW_MODE_TIME_DATE = 202
+WINDOW_MODE_TIME = 203
+DIGITAL_CLOCK_MODES = frozenset({WINDOW_MODE_DATE_TIME_WEEKDAY, WINDOW_MODE_TIME_WEEKDAY,
+                                 WINDOW_MODE_TIME_DATE, WINDOW_MODE_TIME})
 
 # What the wide screen shows when no other action occupies it. Stored in the
 # plugin's global settings and edited from the "Wide screen" property inspector.
 ACTION_WIDE_SCREEN = "io.github.kastro5.ulanzi-d200.widescreen"
 WIDE_SETTING = "wideMode"
+# Global setting: a black border of this many pixels (of 196) around every key's
+# picture, so artwork that fills its square doesn't run into the screen's edge.
+KEY_MARGIN_SETTING = "keyMargin"
+MAX_KEY_MARGIN = 24
 WIDE_MODES = {
     "clock": WINDOW_MODE_CLOCK,   # the firmware's own clock
     "stats": WINDOW_MODE_STATS,   # the firmware's CPU/RAM/GPU gauges
     "off": WINDOW_MODE_IMAGE,     # image mode fed a black icon
+    "time": WINDOW_MODE_TIME,
+    "timedate": WINDOW_MODE_TIME_DATE,
+    "timeweekday": WINDOW_MODE_TIME_WEEKDAY,
+    "datetimeweekday": WINDOW_MODE_DATE_TIME_WEEKDAY,
+}
+# Date and weekday text for the digital clocks, which the firmware prints as
+# given. Picked by OpenDeck's UI language (-info), English otherwise.
+CLOCK_LOCALES = {
+    "en": ("%Y/%m/%d", ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")),
+    "de": ("%d.%m.%Y", ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")),
+    "es": ("%d/%m/%Y", ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")),
 }
 WIDE_DEFAULT = "clock"
 
@@ -279,6 +303,10 @@ FLUSH_DEBOUNCE = 0.35    # coalesce a burst of setImage events into one bundle
 MIN_BUNDLE_INTERVAL = float(os.environ.get("D200X_MIN_INTERVAL", "0.5"))
 CLOCK_INTERVAL = 2.0     # how often the CPU/RAM/GPU gauges are refreshed
 GPU_INTERVAL = 5.0       # GPU utilisation is the expensive one to sample
+# After a short reset every cell is sent again. That full bundle is the largest
+# there is and may itself reset the deck, so repeats wait longer and longer.
+RESEND_BACKOFF = (10.0, 300.0)   # seconds: first wait, longest wait
+BUNDLE_TRIES = 3         # give up on a bundle the deck keeps failing on
 RECONNECT_GRACE = 30.0   # tolerate this long of HID absence before deregistering
 SETTINGS_WAIT = 2.0      # how long the first registration waits to learn the model
 HID_READ_TIMEOUT_MS = 100  # also the longest a queued write waits to go out
@@ -363,15 +391,20 @@ def _decode_data_url(image: str) -> Optional[bytes]:
         return None
 
 
-def render_icon(raw: bytes, wide: bool) -> bytes:
+def render_icon(raw: bytes, wide: bool, margin: int = 0) -> bytes:
     """Convert an OpenDeck-rendered image into a D200X icon PNG.
 
     The double-width screen is driven by a 196x196 icon that the firmware
     stretches to 2:1, so a wide icon is composed on a 392x196 canvas (square
     artwork centred, black bars either side) and then squeezed back down.
+    ``margin`` shrinks a key's picture inside a black border of that many pixels.
     """
     with Image.open(io.BytesIO(raw)) as src:
         img = src.convert("RGB").resize((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS)
+        if margin and not wide:
+            inner = img.resize((ICON_SIZE - 2 * margin,) * 2, Image.Resampling.LANCZOS)
+            img = Image.new("RGB", (ICON_SIZE, ICON_SIZE), (0, 0, 0))
+            img.paste(inner, (margin, margin))
         if wide:
             canvas = Image.new("RGB", (WIDE_ICON_WIDTH, ICON_SIZE), (0, 0, 0))
             canvas.paste(img, ((WIDE_ICON_WIDTH - ICON_SIZE) // 2, 0))
@@ -551,13 +584,16 @@ class HidWorker(threading.Thread):
     for ``RECONNECT_GRACE`` seconds.
     """
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, on_connect, on_disconnect, on_input):
+    def __init__(self, loop: asyncio.AbstractEventLoop, on_connect, on_reacquire, on_disconnect, on_input):
         super().__init__(name="d200x-hid", daemon=True)
         self._loop = loop
         self._on_connect = on_connect
+        self._on_reacquire = on_reacquire
         self._on_disconnect = on_disconnect
         self._on_input = on_input
         self._commands: "queue.Queue[Tuple[str, tuple]]" = queue.Queue()
+        self._retry: Optional[Tuple[str, tuple]] = None  # failed write, goes first
+        self._failures = 0
         self._stop = threading.Event()
         self._dev = None
         self._announced = False
@@ -600,6 +636,7 @@ class HidWorker(threading.Thread):
             self._dispatch(self._on_connect)
         else:
             logger.info("Deck HID handle reacquired")
+            self._dispatch(self._on_reacquire)
         return True
 
     def _drop(self, reason: str) -> None:
@@ -623,10 +660,13 @@ class HidWorker(threading.Thread):
 
     def _run_commands(self) -> None:
         while True:
-            try:
-                kind, args = self._commands.get_nowait()
-            except queue.Empty:
-                return
+            if self._retry is not None:
+                kind, args = self._retry
+            else:
+                try:
+                    kind, args = self._commands.get_nowait()
+                except queue.Empty:
+                    return
             try:
                 if kind == "bundle":
                     send_bundle(self._dev, args[0])
@@ -635,9 +675,18 @@ class HidWorker(threading.Thread):
                     if args[0] == CMD_SET_BRIGHTNESS:
                         self._brightness = args[1]
                 self._last_write = time.monotonic()
+                self._retry, self._failures = None, 0
             except Exception as exc:
-                # Re-queue so the write survives the reconnect.
-                self._commands.put((kind, args))
+                # Keep the write for after the reconnect, ahead of the queue: a
+                # bundle carries only some cells, so an older one landing after
+                # a newer one would put old pictures back.
+                self._retry = (kind, args)
+                self._failures += 1
+                if kind == "bundle" and self._failures >= BUNDLE_TRIES:
+                    # Don't hold up everything behind it. Its cells are sent
+                    # again after the reacquire that follows.
+                    logger.warning("Gave up on a bundle after %d tries", self._failures)
+                    self._retry, self._failures = None, 0
                 self._drop(f"write: {exc}")
                 return
 
@@ -686,7 +735,8 @@ class HidWorker(threading.Thread):
 # --------------------------------------------------------------------------- #
 
 class D200XPlugin:
-    def __init__(self, port: int, uuid: str, register_event: str):
+    def __init__(self, port: int, uuid: str, register_event: str, language: str = "en"):
+        self._clock_locale = CLOCK_LOCALES.get(language[:2].lower(), CLOCK_LOCALES["en"])
         self._port = port
         self._uuid = uuid
         self._register_event = register_event
@@ -702,6 +752,9 @@ class D200XPlugin:
         # Cleared whenever the device may have lost its picture (reconnect,
         # firmware reset, model switch) so the next bundle is a full one.
         self._sent_cells: Dict[int, bytes] = {}
+        self._resend_handle: Optional[asyncio.TimerHandle] = None
+        self._last_resend = float("-inf")
+        self._resend_wait = 0.0
         self._flush_handle: Optional[asyncio.TimerHandle] = None
         self._flush_task: Optional[asyncio.Task] = None
         self._last_bundle = 0.0
@@ -716,6 +769,8 @@ class D200XPlugin:
         self._stats_cache: Tuple[int, int, int] = (0, 0, 0)
         self._model = MODELS[MODEL_DEFAULT]
         self._hid_started = False
+        self._raw_icons: Dict[int, bytes] = {}      # OpenDeck's images, to redraw on a border change
+        self._key_margin = 0
 
     # -- websocket ---------------------------------------------------------- #
 
@@ -735,6 +790,7 @@ class D200XPlugin:
         self._hid = HidWorker(
             self._loop,
             lambda: self._loop.create_task(self._on_device_connected()),
+            self._on_device_reacquired,
             lambda: self._loop.create_task(self._on_device_disconnected()),
             self._on_hid_input,
         )
@@ -753,6 +809,7 @@ class D200XPlugin:
                 # wrong layout never shows up first.
                 self._loop.call_later(SETTINGS_WAIT, self._start_hid)
                 clock = self._loop.create_task(self._clock_loop())
+                minute = self._loop.create_task(self._minute_loop())
 
                 async for message in ws:
                     try:
@@ -762,6 +819,7 @@ class D200XPlugin:
         finally:
             if clock is not None:
                 clock.cancel()
+                minute.cancel()
             self._hid.stop()
         logger.info("Websocket closed, exiting")
 
@@ -822,6 +880,26 @@ class D200XPlugin:
         else:
             await self._send({"event": "rerenderImages", "payload": self._model.id})
 
+    def _on_device_reacquired(self) -> None:
+        """The deck was away for a moment and may have lost some pictures."""
+        if self._resend_handle is not None:
+            return
+        since = time.monotonic() - self._last_resend
+        first, longest = RESEND_BACKOFF
+        if since > 2 * longest:
+            self._resend_wait = 0.0
+        delay = max(0.0, self._resend_wait - since)
+        self._resend_wait = min(max(2 * self._resend_wait, first), longest)
+        self._resend_handle = self._loop.call_later(delay, self._resend_all)
+
+    def _resend_all(self) -> None:
+        self._resend_handle = None
+        self._last_resend = time.monotonic()
+        logger.info("Sending every key again after a short reset")
+        self._sent_cells.clear()
+        self._wide_blanked = False
+        self._schedule_flush()
+
     async def _on_device_disconnected(self) -> None:
         if not self._registered:
             return
@@ -838,6 +916,7 @@ class D200XPlugin:
         # The other model has its own profile, so nothing cached carries over.
         self._icons.clear()
         self._sent_cells.clear()
+        self._raw_icons.clear()
         self._wide_contexts.clear()
         if registered:
             await self._register_device()
@@ -875,6 +954,11 @@ class D200XPlugin:
             logger.info("Model: %s", model.name)
             self._loop.create_task(self._switch_model(model))
         self._start_hid()
+        try:
+            margin = max(0, min(MAX_KEY_MARGIN, int(settings.get(KEY_MARGIN_SETTING, 0))))
+        except (TypeError, ValueError):
+            margin = 0
+        self._set_key_margin(margin)
 
         mode = str(settings.get(WIDE_SETTING, WIDE_DEFAULT)).lower()
         if mode not in WIDE_MODES:
@@ -916,6 +1000,7 @@ class D200XPlugin:
 
         if controller is None and position is None:
             self._icons.clear()
+            self._raw_icons.clear()
             self._schedule_flush()
             return
 
@@ -930,16 +1015,31 @@ class D200XPlugin:
         raw = _decode_data_url(message.get("image") or "")
         if raw is None:
             self._icons.pop(position, None)
+            self._raw_icons.pop(position, None)
             self._schedule_flush()
             return
 
         try:
-            icon = render_icon(raw, wide=(position == WIDE_KEY))
+            icon = render_icon(raw, wide=(position == WIDE_KEY), margin=self._key_margin)
         except Exception as exc:
             logger.warning("Could not decode image for key %s: %s", position, exc)
             return
 
+        self._raw_icons[position] = raw
         self._icons[position] = icon
+        self._schedule_flush()
+
+    def _set_key_margin(self, margin: int) -> None:
+        """Redraw every key with a new border; OpenDeck won't resend the images."""
+        if margin == self._key_margin:
+            return
+        self._key_margin = margin
+        logger.info("Key border: %d px", margin)
+        for position, raw in self._raw_icons.items():
+            try:
+                self._icons[position] = render_icon(raw, wide=(position == WIDE_KEY), margin=margin)
+            except Exception as exc:
+                logger.warning("Could not redraw key %s: %s", position, exc)
         self._schedule_flush()
 
     # -- outbound HID input ------------------------------------------------- #
@@ -1071,7 +1171,18 @@ class D200XPlugin:
 
     def _push_window_mode(self, note: str = "") -> None:
         cpu, memory, gpu = self._stats_cache
-        payload = f"{self._window_mode}|{cpu}|{memory}|{time.strftime('%H:%M:%S')}|{gpu}"
+        now = time.localtime()
+        date_format, weekdays = self._clock_locale
+        date, weekday = time.strftime(date_format, now), weekdays[now.tm_wday]
+        suffix = {
+            WINDOW_MODE_DATE_TIME_WEEKDAY: f"{date} {weekday}",
+            WINDOW_MODE_TIME_WEEKDAY: weekday,
+            WINDOW_MODE_TIME_DATE: date,
+        }.get(self._window_mode, "")
+        # The 7-field form Ulanzi Studio sends: the digital clocks need the
+        # 12H/24H marker and their suffix; the older modes ignore both.
+        payload = (f"{self._window_mode}|{cpu}|{memory}|{time.strftime('%H:%M:%S', now)}|{gpu}"
+                   f"|24H|{suffix}")
         self._hid.submit("command", CMD_SET_SMALL_WINDOW, payload.encode("utf-8"))
         # Worth a line whenever the mode itself is at stake: a mode command that
         # never lands leaves the wide screen on a display nobody asked for, and
@@ -1091,6 +1202,16 @@ class D200XPlugin:
                 continue
             self._stats_cache = await asyncio.to_thread(self._stats.read)
             self._push_window_mode()
+
+    async def _minute_loop(self) -> None:
+        # Unlike the old clock (mode 1), the digital clocks don't run on their
+        # own: they show the time they were last sent and stay frozen there. So
+        # restate it at every minute boundary, where the digits change anyway
+        # and the repaint can't be seen as a blink.
+        while True:
+            await asyncio.sleep(60.05 - time.time() % 60)
+            if self._registered and self._window_mode in DIGITAL_CLOCK_MODES:
+                self._push_window_mode()
 
 
 # --------------------------------------------------------------------------- #
@@ -1132,7 +1253,11 @@ def main() -> int:
                        "deck; remove it from OpenDeck's Plugins tab and restart OpenDeck.", legacy)
 
     args = parse_args(sys.argv[1:])
-    plugin = D200XPlugin(args.port, args.uuid, args.register_event)
+    try:
+        language = str(json.loads(args.info).get("application", {}).get("language") or "en")
+    except (ValueError, AttributeError):
+        language = "en"
+    plugin = D200XPlugin(args.port, args.uuid, args.register_event, language)
     try:
         asyncio.run(plugin.run())
     except KeyboardInterrupt:

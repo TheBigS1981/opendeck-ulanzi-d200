@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+### Added
+
+- **Digital clocks on the wide screen**: *Digital clock*, *with date*, *with
+  weekday* and *with date and weekday*, the modes Ulanzi Studio offers. Date and
+  weekday follow OpenDeck's language (English, German, Spanish). These clocks
+  don't run on their own, so the plugin restates the time at every minute change.
+- **Key border**: a black border of 4, 8 or 12 pixels around every key, set in
+  the Wide screen action's settings, so pictures don't run into the screen's
+  edge.
+
 ### Changed
 
 - **Only changed keys are sent.** A bundle now carries just the keys whose
@@ -18,6 +28,11 @@
 - **A key updated faster than 0.35 s froze the deck.** Each update restarted
   the wait for quiet, so no bundle went out until it stopped. Updates are now
   collected in fixed 0.35 s windows.
+
+### Security
+
+- **Pillow 13.0.0**, the image library in the release builds, which fixes known
+  security problems in 12.3.0.
 
 ## 1.4.0 — 2026-11-06
 
