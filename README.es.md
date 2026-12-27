@@ -247,6 +247,8 @@ modo:
 | Modo | Qué muestra la pantalla |
 |---|---|
 | **Reloj** (por defecto) | el reloj integrado en el dispositivo |
+| **Reloj digital** | un reloj digital grande, como el que ofrece Ulanzi Studio |
+| **Reloj digital con fecha** / **con día de la semana** / **con fecha y día de la semana** | lo mismo, con la fecha y/o el día de la semana debajo |
 | **Monitor del sistema** | indicadores de CPU, RAM y GPU que el plugin actualiza cada 2 s |
 | **Apagada** | negro |
 
@@ -255,9 +257,30 @@ pones **cualquier otra** acción en la tecla 13, la pantalla ancha muestra su
 icono, con bandas negras para que no se deforme. En ambos casos, pulsar la
 pantalla ancha dispara la tecla 13.
 
+Los relojes digitales escriben la fecha y el día de la semana en el idioma de
+OpenDeck (inglés, alemán o español; si no, en inglés).
+
 El monitor del sistema obtiene CPU y RAM del sistema operativo. La carga de la
 GPU sale de `nvidia-smi` en tarjetas NVIDIA, o de `gpu_busy_percent` en tarjetas
 AMD con Linux. Con otras GPU el indicador marca 0.
+
+### Borde de las teclas
+
+Las imágenes que llenan todo su cuadrado llegan justo hasta el borde de la
+pantalla de la tecla. Los ajustes de la acción **Wide screen** tienen también
+**Borde de las teclas** (ninguno, fino, medio, ancho): un borde negro de 0, 4, 8
+o 12 píxeles alrededor de la imagen de cada tecla, salvo la pantalla ancha. Es
+global, como el modo.
+
+### Ignorar pulsaciones dobles
+
+Es fácil pulsar dos veces una tecla que abre otra página, porque el deck muestra
+la página nueva solo tras un momento; la segunda pulsación dispara lo que la
+página nueva tiene en el mismo sitio. **Ignorar pulsaciones dobles**, en los
+ajustes de la acción **Wide screen**, descarta una segunda pulsación de la misma
+tecla en menos de 0,4, 0,8 o 1,2 s. Está desactivado por defecto, porque también
+descarta pulsaciones rápidas intencionadas, como volumen o deshacer, y es global,
+como el modo.
 
 ### Brillo
 
@@ -347,11 +370,7 @@ celda se deja fuera del paquete para que no parpadee en cada actualización.
 ruletas llegan como reports HID de entrada. El hilo HID las espera con una
 lectura bloqueante que expira cada 100 ms, así que un deck en reposo apenas
 consume CPU. Se reenvían a OpenDeck como
-`keyDown`/`keyUp` y `encoderChange`/`encoderDown`/`encoderUp`. Una segunda
-pulsación de la misma tecla en menos de 0,8 s se descarta, con su liberación,
-para que una tecla que cambia de página pulsada dos veces no dispare también la
-tecla que ocupa su sitio en la página nueva (`D200X_REPRESS_GUARD` fija el
-tiempo, `0` lo desactiva).
+`keyDown`/`keyUp` y `encoderChange`/`encoderDown`/`encoderUp`.
 
 **Señal de vida.** El firmware vuelve a su logo de arranque si el host pasa
 menos de un minuto sin enviar nada. Siempre que el plugin lleva 5 s sin
@@ -407,6 +426,9 @@ datos.
 | `requirements-build.txt` | dependencias de compilación fijadas, compartidas por `install.ps1` y la CI |
 | `scripts/package_release.py` | empaqueta el exe en los zips de cada modelo |
 | `.github/workflows/release.yml` | compila y publica las versiones |
+| `.github/workflows/checks.yml` | ejecuta las pruebas en cada pull request |
+| `tests/` | pruebas que no necesitan el dispositivo |
+| `MAINTAINING.md` | guía para revisar, probar y publicar (en inglés) |
 | `install.sh` | script de instalación para Linux |
 | `60-ulanzi-d200x.rules` | regla udev para Linux |
 | `CHANGELOG.es.md` | notas de versión |
@@ -418,8 +440,9 @@ Las versiones las compila GitHub Actions, no el PC de quien desarrolla:
 1. Sube `Version` en `io.github.kastro5.ulanzi-d200.sdPlugin/manifest.json` y añade una
    entrada `## <versión>` a `CHANGELOG.md` (y a `CHANGELOG.es.md`). La entrada
    en inglés se usa como notas de la versión.
-2. Haz commit, crea la etiqueta y súbela:
-   `git tag -a v1.2.3 -m "v1.2.3" && git push origin main v1.2.3`
+2. Intégralo en `main` con un pull request.
+3. Etiqueta el commit integrado y sube la etiqueta (solo puede hacerlo el dueño del repositorio):
+   `git switch main && git pull && git tag -a v1.2.3 -m "v1.2.3" && git push origin v1.2.3`
 
 El [workflow Release](.github/workflows/release.yml) compila el exe en Windows,
 comprueba que arranca, empaqueta los dos zips y publica la versión. Rechaza una

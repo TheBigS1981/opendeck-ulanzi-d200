@@ -4,14 +4,25 @@
 
 ## Sin publicar
 
-### Corregido
+### Añadido
 
-- **Un segundo toque rápido ya no acierta en la página siguiente.** Una tecla
-  que abre otra página se pulsaba a menudo dos veces, porque el deck muestra la
-  página nueva solo tras un momento; el segundo toque disparaba lo que la página
-  nueva tiene en el mismo sitio. Ahora se ignora una segunda pulsación de la
-  misma tecla en menos de 0,8 s (`D200X_REPRESS_GUARD` lo cambia, `0` lo
-  desactiva).
+- **Relojes digitales en la pantalla ancha**: *Reloj digital*, *con fecha*,
+  *con día de la semana* y *con fecha y día de la semana*, los modos que ofrece
+  Ulanzi Studio. La fecha y el día siguen el idioma de OpenDeck (inglés, alemán,
+  español). Estos relojes no avanzan solos, así que el plugin vuelve a enviar la
+  hora en cada cambio de minuto.
+- **Borde de las teclas**: un borde negro de 4, 8 o 12 píxeles alrededor de cada
+  tecla, en los ajustes de la acción Wide screen, para que las imágenes no
+  lleguen hasta el borde de la pantalla.
+- **Ignorar pulsaciones dobles**: un ajuste opcional de la acción Wide screen que
+  descarta una segunda pulsación de la misma tecla en menos de 0,4, 0,8 o 1,2 s,
+  para que pulsar dos veces una tecla que cambia de página no pulse también una
+  tecla de la página nueva. Desactivado por defecto.
+
+### Seguridad
+
+- **Pillow 13.0.0**, la biblioteca de imágenes de las versiones publicadas, que
+  corrige problemas de seguridad conocidos de la 12.3.0.
 
 ## 1.4.0 — 2026-11-06
 

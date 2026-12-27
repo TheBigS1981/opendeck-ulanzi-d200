@@ -4,13 +4,24 @@
 
 ## Unreleased
 
-### Fixed
+### Added
 
-- **A quick second tap no longer hits the next page.** A key that opens
-  another page was often tapped twice, because the deck shows the new page only
-  after a moment; the second tap then fired whatever the new page has in the same
-  place. A second press of the same key within 0.8 s is now ignored
-  (`D200X_REPRESS_GUARD` changes it, `0` turns it off).
+- **Digital clocks on the wide screen**: *Digital clock*, *with date*, *with
+  weekday* and *with date and weekday*, the modes Ulanzi Studio offers. Date and
+  weekday follow OpenDeck's language (English, German, Spanish). These clocks
+  don't run on their own, so the plugin restates the time at every minute change.
+- **Key border**: a black border of 4, 8 or 12 pixels around every key, set in
+  the Wide screen action's settings, so pictures don't run into the screen's
+  edge.
+- **Ignore double presses**: an optional setting in the Wide screen action that
+  drops a second press of the same key within 0.4, 0.8 or 1.2 s, so tapping a
+  page-switching key twice doesn't also press a key on the new page. Off by
+  default.
+
+### Security
+
+- **Pillow 13.0.0**, the image library in the release builds, which fixes known
+  security problems in 12.3.0.
 
 ## 1.4.0 — 2026-11-06
 
