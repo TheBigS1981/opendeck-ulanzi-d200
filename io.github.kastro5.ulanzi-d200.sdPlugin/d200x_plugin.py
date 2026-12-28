@@ -127,6 +127,9 @@ DIGITAL_CLOCK_MODES = frozenset({WINDOW_MODE_DATE_TIME_WEEKDAY, WINDOW_MODE_TIME
 # plugin's global settings and edited from the "Wide screen" property inspector.
 ACTION_WIDE_SCREEN = "io.github.kastro5.ulanzi-d200.widescreen"
 WIDE_SETTING = "wideMode"
+# Milliseconds in which a second press of the same key is ignored; 0 is off.
+REPRESS_SETTING = "repressGuard"
+MAX_REPRESS_GUARD = 2000
 # Global setting: a black border of this many pixels (of 196) around every key's
 # picture, so artwork that fills its square doesn't run into the screen's edge.
 KEY_MARGIN_SETTING = "keyMargin"
@@ -771,6 +774,9 @@ class D200XPlugin:
         self._hid_started = False
         self._raw_icons: Dict[int, bytes] = {}      # OpenDeck's images, to redraw on a border change
         self._key_margin = 0
+        self._repress_guard = 0.0                   # seconds, 0 = off
+        self._last_press: Dict[int, float] = {}     # key -> monotonic time of its last press
+        self._swallowed: set = set()                # keys whose release must be dropped too
 
     # -- websocket ---------------------------------------------------------- #
 
@@ -959,6 +965,13 @@ class D200XPlugin:
         except (TypeError, ValueError):
             margin = 0
         self._set_key_margin(margin)
+        try:
+            guard = max(0, min(MAX_REPRESS_GUARD, int(settings.get(REPRESS_SETTING, 0)))) / 1000
+        except (TypeError, ValueError):
+            guard = 0.0
+        if guard != self._repress_guard:
+            self._repress_guard = guard
+            logger.info("Ignore double presses: %s", f"{guard:.1f} s" if guard else "off")
 
         mode = str(settings.get(WIDE_SETTING, WIDE_DEFAULT)).lower()
         if mode not in WIDE_MODES:
@@ -1061,6 +1074,21 @@ class D200XPlugin:
             else:
                 return
         elif index in SCREEN_KEYS or index in TOUCHPOINT_KEYS[:self._model.touchpoints]:
+            # A key that switches pages is often tapped again because the deck
+            # shows the new page only after a moment, and that tap lands on
+            # whatever the new page has in the same place. Off by default: it
+            # would also drop intentional fast presses (volume, undo, counters).
+            if pressed:
+                now = time.monotonic()
+                last = self._last_press.get(index)
+                if self._repress_guard and last is not None and now - last < self._repress_guard:
+                    self._swallowed.add(index)
+                    logger.debug("Ignored a second press of key %d", index)
+                    return
+                self._last_press[index] = now
+            elif index in self._swallowed:
+                self._swallowed.discard(index)
+                return
             payload = {"event": "keyDown" if pressed else "keyUp",
                        "payload": {"device": self._model.id, "position": index}}
         else:

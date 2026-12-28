@@ -196,6 +196,31 @@ class DeltaBundles(unittest.TestCase):
         self.assertEqual(asyncio.run(run()), [[13], [], [1]])
 
 
+class DoublePresses(unittest.TestCase):
+    def presses(self, settings, times):
+        """The events OpenDeck gets when key 3 is tapped at these times."""
+        deck, events = plugin.D200XPlugin(1, "test", "registerPlugin"), []
+        deck._loop, deck._start_hid = mock.Mock(), lambda: None
+        deck._send = lambda payload: events.append(payload["event"])
+        deck._on_global_settings({"wideMode": "clock", **settings})
+        events.clear()
+        for now in times:
+            with mock.patch.object(plugin.time, "monotonic", return_value=now):
+                deck._on_hid_input((3, True, None))
+                deck._on_hid_input((3, False, None))
+        return events
+
+    def test_off_by_default(self):
+        self.assertEqual(self.presses({}, [10.0, 10.1]), ["keyDown", "keyUp"] * 2)
+
+    def test_second_press_is_dropped_with_its_release(self):
+        self.assertEqual(self.presses({"repressGuard": 800}, [10.0, 10.5]), ["keyDown", "keyUp"])
+        self.assertEqual(self.presses({"repressGuard": 800}, [10.0, 10.9]), ["keyDown", "keyUp"] * 2)
+
+    def test_bad_setting_means_off(self):
+        self.assertEqual(self.presses({"repressGuard": "x"}, [10.0, 10.1]), ["keyDown", "keyUp"] * 2)
+
+
 class OpenDeck(unittest.TestCase):
     def test_manifest_matches_the_plugin(self):
         manifest = json.loads((PLUGIN / "manifest.json").read_text(encoding="utf-8"))

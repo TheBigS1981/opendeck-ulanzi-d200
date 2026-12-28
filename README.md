@@ -261,6 +261,15 @@ screen. The **Wide screen** action's settings also have **Key border** (none,
 thin, medium, wide): a black border of 0, 4, 8 or 12 pixels around every key's
 picture, the wide screen excepted. It's global like the mode.
 
+### Ignore double presses
+
+A key that opens another page is easily tapped twice, because the deck shows the
+new page only after a moment; the second tap then presses whatever the new page
+has in the same place. **Ignore double presses** in the **Wide screen** action's
+settings drops a second press of the same key within 0.4, 0.8 or 1.2 s. It's off
+by default, because it also drops intentional fast presses such as volume or
+undo, and it's global like the mode.
+
 ### Brightness
 
 OpenDeck's brightness setting and the **Device Brightness** action are passed straight to the deck.

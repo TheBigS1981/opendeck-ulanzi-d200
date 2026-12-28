@@ -272,6 +272,16 @@ pantalla de la tecla. Los ajustes de la acción **Wide screen** tienen también
 o 12 píxeles alrededor de la imagen de cada tecla, salvo la pantalla ancha. Es
 global, como el modo.
 
+### Ignorar pulsaciones dobles
+
+Es fácil pulsar dos veces una tecla que abre otra página, porque el deck muestra
+la página nueva solo tras un momento; la segunda pulsación dispara lo que la
+página nueva tiene en el mismo sitio. **Ignorar pulsaciones dobles**, en los
+ajustes de la acción **Wide screen**, descarta una segunda pulsación de la misma
+tecla en menos de 0,4, 0,8 o 1,2 s. Está desactivado por defecto, porque también
+descarta pulsaciones rápidas intencionadas, como volumen o deshacer, y es global,
+como el modo.
+
 ### Brillo
 
 El ajuste de brillo de OpenDeck y la acción **Device Brightness** se pasan
