@@ -19,6 +19,21 @@
   para que pulsar dos veces una tecla que cambia de página no pulse también una
   tecla de la página nueva. Desactivado por defecto.
 
+### Cambiado
+
+- **Solo se envían las teclas que cambian.** Un paquete lleva ahora solo las
+  teclas cuyo icono ha cambiado; las demás conservan su imagen. Una tecla en
+  vivo (un temporizador, un indicador) ya no hace parpadear todo el deck.
+- **Actualizaciones cada 0,5 s en vez de 1,5 s.** Con paquetes más pequeños el
+  firmware aguanta: 0,5 s funcionó durante minutos de paquetes seguidos sin un
+  solo reinicio. `D200X_MIN_INTERVAL` lo cambia.
+
+### Corregido
+
+- **Una tecla que cambiaba más rápido que cada 0,35 s congelaba el deck.** Cada
+  cambio reiniciaba la espera, así que no salía ningún paquete hasta que paraba.
+  Ahora los cambios se juntan en ventanas fijas de 0,35 s.
+
 ### Seguridad
 
 - **Pillow 13.0.0**, la biblioteca de imágenes de las versiones publicadas, que
