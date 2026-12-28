@@ -43,6 +43,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zipfile
@@ -160,6 +161,22 @@ CLOCK_LOCALES = {
 # over the wide cell without clearing it, so whatever we paint there once is
 # the background. Any aspect works; it is scaled to cover the wide screen.
 WIDE_BACKGROUND_FILE = "wide_background.png"
+
+# A drop-in for short-lived pictures on the wide screen, e.g. the value of a
+# dial while it is turned. OpenDeck cannot carry those: for a dial it renders
+# its own name-plus-default-icon card and ignores the plugin's setImage. Any
+# program may write a PNG here; it is shown over the background for
+# OVERLAY_SECONDS after its last write, then the clock comes back. Write to a
+# temporary name and rename, so a half-written file is never read.
+OVERLAY_FILE = os.environ.get("D200X_OVERLAY_FILE") or os.path.join(
+    tempfile.gettempdir(), "d200x-wide-overlay.png")
+OVERLAY_SECONDS = 2.5
+OVERLAY_POLL = 0.1
+
+# Touched on every key press and dial event, so other programs can tell how
+# long the deck has been idle (e.g. to return to the main page).
+ACTIVITY_FILE = os.environ.get("D200X_ACTIVITY_FILE") or os.path.join(
+    tempfile.gettempdir(), "d200x-last-input")
 WIDE_DEFAULT = "clock"
 
 # --------------------------------------------------------------------------- #
@@ -466,6 +483,29 @@ def render_background(path: str) -> Optional[bytes]:
     img = img.resize((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS)
     out = io.BytesIO()
     img.save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
+def render_overlay(raw: bytes, background: Optional[bytes]) -> bytes:
+    """A square picture, centred on the wide screen over the background.
+
+    A picture clearly wider than tall is taken as drawn for the whole screen
+    (WIDE_SCREEN_WIDTH x ICON_SIZE) and fills it."""
+    with Image.open(io.BytesIO(raw)) as src:
+        if src.width >= 1.5 * src.height:
+            full = src.convert("RGB").resize((WIDE_SCREEN_WIDTH, ICON_SIZE), Image.Resampling.LANCZOS)
+            out = io.BytesIO()
+            full.resize((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS).save(out, format="PNG", optimize=True)
+            return out.getvalue()
+        art = src.convert("RGBA").resize((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS)
+    if background:
+        with Image.open(io.BytesIO(background)) as bg:
+            canvas = bg.convert("RGB").resize((WIDE_SCREEN_WIDTH, ICON_SIZE), Image.Resampling.LANCZOS)
+    else:
+        canvas = Image.new("RGB", (WIDE_SCREEN_WIDTH, ICON_SIZE), (0, 0, 0))
+    canvas.paste(art, ((WIDE_SCREEN_WIDTH - ICON_SIZE) // 2, 0), art)
+    out = io.BytesIO()
+    canvas.resize((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS).save(out, format="PNG", optimize=True)
     return out.getvalue()
 
 
@@ -847,6 +887,8 @@ class D200XPlugin:
         self._last_press: Dict[int, float] = {}     # key -> monotonic time of its last press
         self._swallowed: set = set()                # keys whose release must be dropped too
         self._background: Optional[bytes] = None    # wide-cell picture under the clock
+        self._overlay: Optional[bytes] = None       # OVERLAY_FILE, rendered, while shown
+        self._overlay_mtime = 0.0
 
     # -- websocket ---------------------------------------------------------- #
 
@@ -890,6 +932,7 @@ class D200XPlugin:
                 self._loop.call_later(SETTINGS_WAIT, self._start_hid)
                 clock = self._loop.create_task(self._clock_loop())
                 minute = self._loop.create_task(self._minute_loop())
+                overlay = self._loop.create_task(self._overlay_loop())
 
                 async for message in ws:
                     try:
@@ -900,6 +943,7 @@ class D200XPlugin:
             if clock is not None:
                 clock.cancel()
                 minute.cancel()
+                overlay.cancel()
             self._hid.stop()
         logger.info("Websocket closed, exiting")
 
@@ -1135,8 +1179,18 @@ class D200XPlugin:
 
     # -- outbound HID input ------------------------------------------------- #
 
+    @staticmethod
+    def _touch_activity() -> None:
+        try:
+            with open(ACTIVITY_FILE, "a"):
+                pass
+            os.utime(ACTIVITY_FILE)
+        except OSError as exc:
+            logger.debug("Could not touch %s: %s", ACTIVITY_FILE, exc)
+
     def _on_hid_input(self, event: Tuple[int, bool, Optional[int]]) -> None:
         index, pressed, dial = event
+        self._touch_activity()
 
         if dial is not None:
             if not (DIAL_BASE <= index < DIAL_BASE + self._model.encoders):
@@ -1206,6 +1260,8 @@ class D200XPlugin:
             await asyncio.sleep(wait)
 
         icons = {index: self._icons.get(index, self._blank) for index in SCREEN_KEYS}
+        if self._overlay is not None and not self._wide_shows_action():
+            icons[WIDE_KEY] = self._overlay
 
         mode = self._wide_mode()
         if mode != self._window_mode:
@@ -1272,7 +1328,7 @@ class D200XPlugin:
         return WIDE_KEY in self._icons and not self._wide_contexts
 
     def _wide_mode(self) -> int:
-        if self._wide_shows_action():
+        if self._wide_shows_action() or self._overlay is not None:
             return WINDOW_MODE_IMAGE
         return WIDE_MODES[self._wide_setting]
 
@@ -1306,6 +1362,35 @@ class D200XPlugin:
             logger.info("Small window mode %d%s", self._window_mode,
                         f" ({note})" if note else "")
         self._window_mode_sent = self._window_mode
+
+    async def _overlay_loop(self) -> None:
+        try:
+            # Whatever is there from before this run is stale.
+            self._overlay_mtime = os.stat(OVERLAY_FILE).st_mtime
+        except OSError:
+            pass
+        while True:
+            await asyncio.sleep(OVERLAY_POLL)
+            try:
+                mtime = os.stat(OVERLAY_FILE).st_mtime
+            except OSError:
+                mtime = self._overlay_mtime
+            if mtime != self._overlay_mtime:
+                self._overlay_mtime = mtime
+                try:
+                    with open(OVERLAY_FILE, "rb") as handle:
+                        raw = handle.read()
+                    self._overlay = await asyncio.to_thread(render_overlay, raw, self._background)
+                except Exception as exc:
+                    logger.warning("Could not show %s: %s", OVERLAY_FILE, exc)
+                    continue
+                self._apply_wide_mode()
+            elif self._overlay is not None and time.time() - mtime > OVERLAY_SECONDS:
+                self._overlay = None
+                # The overlay was painted into the wide cell; the background has
+                # to go back under the clock before the firmware takes over again.
+                self._wide_blanked = False
+                self._apply_wide_mode()
 
     async def _clock_loop(self) -> None:
         while True:
