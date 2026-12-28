@@ -11,6 +11,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 import unittest
 import zipfile
 from pathlib import Path
@@ -219,6 +220,24 @@ class DoublePresses(unittest.TestCase):
 
     def test_bad_setting_means_off(self):
         self.assertEqual(self.presses({"repressGuard": "x"}, [10.0, 10.1]), ["keyDown", "keyUp"] * 2)
+
+
+class Background(unittest.TestCase):
+    def test_covers_the_wide_screen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wide_background.png"
+            for size in ((458, 196), (300, 900), (1600, 200)):
+                path.write_bytes(picture("white", size))
+                with Image.open(io.BytesIO(plugin.render_background(str(path)))) as icon:
+                    self.assertEqual(icon.size, (196, 196))
+                    self.assertEqual(icon.getpixel((0, 0)), (255, 255, 255))
+                    self.assertEqual(icon.getpixel((195, 195)), (255, 255, 255))
+
+    def test_unreadable_file_is_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wide_background.png"
+            path.write_bytes(b"not a picture")
+            self.assertIsNone(plugin.render_background(str(path)))
 
 
 class OpenDeck(unittest.TestCase):

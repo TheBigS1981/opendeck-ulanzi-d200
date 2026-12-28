@@ -14,6 +14,8 @@
 - **Borde de las teclas**: un borde negro de 4, 8 o 12 píxeles alrededor de cada
   tecla, en los ajustes de la acción Wide screen, para que las imágenes no
   lleguen hasta el borde de la pantalla.
+- **Imagen de fondo en la pantalla ancha**: un `wide_background.png` en la carpeta
+  del plugin se dibuja bajo los relojes y los indicadores.
 - **Ignorar pulsaciones dobles**: un ajuste opcional de la acción Wide screen que
   descarta una segunda pulsación de la misma tecla en menos de 0,4, 0,8 o 1,2 s,
   para que pulsar dos veces una tecla que cambia de página no pulse también una

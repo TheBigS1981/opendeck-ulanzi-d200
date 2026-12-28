@@ -264,6 +264,11 @@ El monitor del sistema obtiene CPU y RAM del sistema operativo. La carga de la
 GPU sale de `nvidia-smi` en tarjetas NVIDIA, o de `gpu_busy_percent` en tarjetas
 AMD con Linux. Con otras GPU el indicador marca 0.
 
+**Imagen de fondo.** Pon una imagen llamada `wide_background.png` en la carpeta
+del plugin y reinicia OpenDeck: los relojes y los indicadores se dibujan encima.
+Sirve cualquier tamaño; se escala y recorta para cubrir la pantalla (458×196).
+Guarda una copia en otro sitio, porque reinstalar el plugin reemplaza su carpeta.
+
 ### Borde de las teclas
 
 Las imágenes que llenan todo su cuadrado llegan justo hasta el borde de la

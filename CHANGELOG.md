@@ -13,6 +13,8 @@
 - **Key border**: a black border of 4, 8 or 12 pixels around every key, set in
   the Wide screen action's settings, so pictures don't run into the screen's
   edge.
+- **Background picture on the wide screen**: a `wide_background.png` in the
+  plugin's folder is drawn under the clocks and gauges.
 - **Ignore double presses**: an optional setting in the Wide screen action that
   drops a second press of the same key within 0.4, 0.8 or 1.2 s, so tapping a
   page-switching key twice doesn't also press a key on the new page. Off by

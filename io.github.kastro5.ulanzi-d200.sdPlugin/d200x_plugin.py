@@ -101,6 +101,10 @@ CMD_IN_BUTTON_ALT = 0x0102
 
 ICON_SIZE = 196          # native icon resolution of a single screen
 WIDE_ICON_WIDTH = 392    # the double-width screen is squeezed from 392 -> 196
+# The wide screen's real panel is 458x196 (bitfocus/companion-surface-ulanzi-
+# stream-controller), so pictures composed for it -- the background --
+# are laid out at that ratio before being squeezed into the 196x196 icon.
+WIDE_SCREEN_WIDTH = 458
 
 # How many paddings to try before giving up on a clean bundle layout. A live
 # page bundles ~217 KiB, which puts ~216 bytes on a packet boundary, and each
@@ -150,6 +154,10 @@ CLOCK_LOCALES = {
     "de": ("%d.%m.%Y", ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")),
     "es": ("%d/%m/%Y", ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")),
 }
+# Optional picture under the firmware's clock/gauges: the firmware draws them
+# over the wide cell without clearing it, so whatever we paint there once is
+# the background. Any aspect works; it is scaled to cover the wide screen.
+WIDE_BACKGROUND_FILE = "wide_background.png"
 WIDE_DEFAULT = "clock"
 
 # --------------------------------------------------------------------------- #
@@ -415,6 +423,23 @@ def render_icon(raw: bytes, wide: bool, margin: int = 0) -> bytes:
         out = io.BytesIO()
         img.save(out, format="PNG", optimize=True)
         return out.getvalue()
+
+
+def render_background(path: str) -> Optional[bytes]:
+    """Scale-and-crop a picture to the wide screen, then squeeze it like a wide icon."""
+    try:
+        with Image.open(path) as src:
+            img = src.convert("RGB")
+    except (OSError, ValueError):
+        return None
+    scale = max(WIDE_SCREEN_WIDTH / img.width, ICON_SIZE / img.height)
+    img = img.resize((round(img.width * scale), round(img.height * scale)), Image.Resampling.LANCZOS)
+    left, top = (img.width - WIDE_SCREEN_WIDTH) // 2, (img.height - ICON_SIZE) // 2
+    img = img.crop((left, top, left + WIDE_SCREEN_WIDTH, top + ICON_SIZE))
+    img = img.resize((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    img.save(out, format="PNG", optimize=True)
+    return out.getvalue()
 
 
 def blank_icon() -> bytes:
@@ -766,7 +791,7 @@ class D200XPlugin:
         self._window_mode_sent: Optional[int] = None
         self._wide_setting = WIDE_DEFAULT
         self._settings_seen = False
-        self._wide_blanked = False         # is our black background in the wide cell?
+        self._wide_blanked = False         # is our background in the wide cell?
         self._wide_contexts: set = set()   # our own action sitting on the wide key
         self._stats = SystemStats()
         self._stats_cache: Tuple[int, int, int] = (0, 0, 0)
@@ -777,6 +802,7 @@ class D200XPlugin:
         self._repress_guard = 0.0                   # seconds, 0 = off
         self._last_press: Dict[int, float] = {}     # key -> monotonic time of its last press
         self._swallowed: set = set()                # keys whose release must be dropped too
+        self._background: Optional[bytes] = None    # wide-cell picture under the clock
 
     # -- websocket ---------------------------------------------------------- #
 
@@ -792,6 +818,10 @@ class D200XPlugin:
     async def run(self) -> None:
         self._loop = asyncio.get_running_loop()
         self._blank = await asyncio.to_thread(blank_icon)
+        background = os.path.join(plugin_dir(), WIDE_BACKGROUND_FILE)
+        if os.path.isfile(background):
+            self._background = await asyncio.to_thread(render_background, background)
+            logger.info("Wide background: %s", "loaded" if self._background else "unreadable")
 
         self._hid = HidWorker(
             self._loop,
@@ -1140,9 +1170,10 @@ class D200XPlugin:
         # that used to sit on the key. Lay down a black background the first time
         # we take the cell over, then go back to omitting it -- one repaint at
         # connect costs nothing, one on every push is the flicker we just fixed.
+        under = self._background or self._blank
         if omit and not self._wide_blanked:
             omit = frozenset()
-            icons[WIDE_KEY] = self._blank
+            icons[WIDE_KEY] = under
 
         # While the firmware draws the wide cell, whatever we last sent there is
         # gone from view; forget it so taking the cell back repaints it.
@@ -1168,9 +1199,9 @@ class D200XPlugin:
                     len(bundle) / 1024, "" if WIDE_KEY in omit else ", wide cell repainted")
         if WIDE_KEY not in omit:
             # This bundle paints the wide cell, so its background stops being a
-            # guess: black if that is what went out, an icon otherwise -- and an
+            # guess: ours if that is what went out, an icon otherwise -- and an
             # icon has to be cleared again once the firmware takes the cell back.
-            self._wide_blanked = icons[WIDE_KEY] == self._blank
+            self._wide_blanked = icons[WIDE_KEY] == under
             if mode != WINDOW_MODE_IMAGE:
                 # Painting the cell drops the firmware out of clock and stats
                 # mode, and _apply_wide_mode will not restate a mode it believes

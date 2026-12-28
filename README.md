@@ -254,6 +254,11 @@ The system monitor gets CPU and RAM from the OS. GPU load comes from
 `nvidia-smi` on NVIDIA cards, or from `gpu_busy_percent` on Linux AMD cards. On
 other GPUs the gauge reads 0.
 
+**Background picture.** Put a picture named `wide_background.png` in the
+plugin's folder and restart OpenDeck: the clocks and gauges are drawn over it.
+Any size works; it's scaled and cropped to cover the screen (458×196). Keep a
+copy elsewhere, because reinstalling the plugin replaces its folder.
+
 ### Key border
 
 Pictures that fill their whole square run right into the edge of the key's
