@@ -6,6 +6,10 @@
 
 ### Added
 
+- **macOS support**: runs via `launch.sh` with a dedicated Python virtualenv
+  (`$HOME/.local/share/opendeck-ulanzi-d200/venv`, overridable via
+  `D200X_PYTHON`), handling macOS HID report-ID bytes, vendor HID interface
+  selection, and `psutil` CPU/RAM stats.
 - **Digital clocks on the wide screen**: *Digital clock*, *with date*, *with
   weekday* and *with date and weekday*, the modes Ulanzi Studio offers. Date and
   weekday follow OpenDeck's language (English, German, Spanish). These clocks
@@ -34,6 +38,12 @@
 - **A key updated faster than 0.35 s froze the deck.** Each update restarted
   the wait for quiet, so no bundle went out until it stopped. Updates are now
   collected in fixed 0.35 s windows.
+- **Startup handshake and reconnect queue**: sends `GETBASE` on connect so the
+  firmware switches out of standalone mode immediately, drains stale writes
+  queued while disconnected, and logs the firmware version.
+- **Wide screen image mode on press**: re-asserts image mode when key 13 is
+  pressed so the firmware's built-in clock does not remain overlaid on custom
+  wide-screen images.
 
 ### Security
 
