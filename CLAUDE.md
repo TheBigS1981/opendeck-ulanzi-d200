@@ -16,7 +16,8 @@ the reference implementation of the wire protocol and is worth reading when a
 protocol question comes up. Both drive the same USB device, so **only one may run
 at a time**.
 
-Remote: `git@github.com:edubox/opendeck-ulanzi-d200x.git`, branch `main`.
+Remote: `git@github.com:kastro5/opendeck-ulanzi-d200.git`, branch `main` (pull
+requests only). It's a fork of `edubox/opendeck-ulanzi-d200x`.
 
 ## Layout
 
@@ -24,7 +25,9 @@ Remote: `git@github.com:edubox/opendeck-ulanzi-d200x.git`, branch `main`.
 ├── README.md / README.es.md          kept 1:1, English + Spain Spanish
 ├── CHANGELOG.md / CHANGELOG.es.md    same pairing
 ├── CLAUDE.md                         project memory; AGENTS.md is a symlink to it so opencode loads the same source
+├── MAINTAINING.md                    reviewing, testing and releasing; English only
 ├── install.sh                        copies into the running OpenDeck's plugin dir
+├── tests/                            no deck needed: python -m unittest discover -s tests -v
 ├── 60-ulanzi-d200x.rules             single udev rule, uaccess
 └── io.github.kastro5.ulanzi-d200.sdPlugin/
     ├── manifest.json                 DeviceNamespace "ul", one action
@@ -58,7 +61,8 @@ two characters (`"ul"`).
 
 ## The wide screen (key 13)
 
-One global setting, `{"wideMode": "clock" | "stats" | "off"}`, stored by OpenDeck
+One global setting, `{"wideMode": "clock" | "time" | "timedate" |
+"timeweekday" | "datetimeweekday" | "stats" | "off"}`, stored by OpenDeck
 in `~/.config/opendeck/settings/io.github.kastro5.ulanzi-d200.sdPlugin.json` and edited from
 the **Wide screen** action's property inspector (`io.github.kastro5.ulanzi-d200.widescreen`).
 It applies whether or not that action is on key 13, so it also governs the empty

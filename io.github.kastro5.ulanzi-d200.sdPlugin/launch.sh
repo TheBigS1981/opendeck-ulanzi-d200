@@ -17,8 +17,22 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BINARY="$SCRIPT_DIR/d200x_plugin-linux"
 
-if [ -x "$BINARY" ]; then
+OS="$(uname -s)"
+
+if [ "$OS" = "Linux" ] && [ -x "$BINARY" ]; then
 	set -- "$BINARY" "$@"
+elif [ "$OS" = "Darwin" ]; then
+	# On macOS, OpenDeck starts this script from a minimal PATH. Prefer the
+	# dedicated Python virtualenv installed for this plugin.
+	PYTHON_BIN="${D200X_PYTHON:-$HOME/.local/share/opendeck-ulanzi-d200/venv/bin/python3}"
+	if [ ! -x "$PYTHON_BIN" ]; then
+		PYTHON_BIN="$(command -v python3 || true)"
+	fi
+	if [ -z "$PYTHON_BIN" ]; then
+		echo "No Python 3 interpreter found for the Ulanzi D200 plugin." >&2
+		exit 1
+	fi
+	set -- "$PYTHON_BIN" "$SCRIPT_DIR/d200x_plugin.py" "$@"
 else
 	set -- python3 "$SCRIPT_DIR/d200x_plugin.py" "$@"
 fi

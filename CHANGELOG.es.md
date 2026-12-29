@@ -2,38 +2,28 @@
 
 # Registro de cambios
 
-## 1.5.1 — 2026-11-23
-
-### Corregido
-
-- **Los relojes digitales se quedaban parados.** A diferencia del reloj
-  antiguo, los relojes digitales no avanzan solos: muestran la última hora que
-  recibieron. Ahora el plugin vuelve a enviar la hora en cada cambio de minuto,
-  cuando los dígitos cambian de todos modos, así que el repintado no se ve como
-  un parpadeo.
-
-## 1.5.0 — 2026-11-23
+## 1.5.0 — 2026-12-28
 
 ### Añadido
 
+- **Soporte para macOS**: se ejecuta mediante `launch.sh` con un entorno virtual
+  de Python propio (`$HOME/.local/share/opendeck-ulanzi-d200/venv`, configurable
+  con `D200X_PYTHON`), con manejo del byte de report ID en macOS, selección de la
+  interfaz HID del fabricante y estadísticas de CPU/RAM vía `psutil`.
 - **Relojes digitales en la pantalla ancha**: *Reloj digital*, *con fecha*,
   *con día de la semana* y *con fecha y día de la semana*, los modos que ofrece
   Ulanzi Studio. La fecha y el día siguen el idioma de OpenDeck (inglés, alemán,
-  español).
-- **Imagen de fondo bajo el reloj**: un `wide_background.png` en la carpeta del
-  plugin se dibuja bajo el reloj y los indicadores.
-- **Imágenes breves en la pantalla ancha desde otros programas**: un PNG
-  escrito en `d200x-wide-overlay.png` en la carpeta temporal se muestra durante
-  2,5 s, por ejemplo el valor de una ruleta mientras se gira. Ver
-  [La pantalla ancha](README.es.md#la-pantalla-ancha).
-- **Archivo de inactividad**: cada pulsación de tecla y cada evento de ruleta
-  actualiza `d200x-last-input` en la carpeta temporal, así que otros programas
-  pueden saber cuánto tiempo lleva el deck sin tocarse.
+  español). Estos relojes no avanzan solos, así que el plugin vuelve a enviar la
+  hora en cada cambio de minuto.
 - **Borde de las teclas**: un borde negro de 4, 8 o 12 píxeles alrededor de cada
   tecla, en los ajustes de la acción Wide screen, para que las imágenes no
   lleguen hasta el borde de la pantalla.
-- **D200X probada en Windows 11**: teclas, ruletas, botones laterales y la
-  pantalla ancha.
+- **Imagen de fondo en la pantalla ancha**: un `wide_background.png` en la carpeta
+  del plugin se dibuja bajo los relojes y los indicadores.
+- **Ignorar pulsaciones dobles**: un ajuste opcional de la acción Wide screen que
+  descarta una segunda pulsación de la misma tecla en menos de 0,4, 0,8 o 1,2 s,
+  para que pulsar dos veces una tecla que cambia de página no pulse también una
+  tecla de la página nueva. Desactivado por defecto.
 
 ### Cambiado
 
@@ -46,15 +36,21 @@
 
 ### Corregido
 
-- **Un segundo toque rápido ya no acierta en la página siguiente.** Una tecla
-  que abre otra página se pulsaba a menudo dos veces, porque el deck muestra la
-  página nueva solo tras un momento; el segundo toque disparaba lo que la página
-  nueva tiene en el mismo sitio. Ahora se ignora una segunda pulsación de la
-  misma tecla en menos de 0,8 s (`D200X_REPRESS_GUARD` lo cambia, `0` lo
-  desactiva).
 - **Una tecla que cambiaba más rápido que cada 0,35 s congelaba el deck.** Cada
   cambio reiniciaba la espera, así que no salía ningún paquete hasta que paraba.
   Ahora los cambios se juntan en ventanas fijas de 0,35 s.
+- **Saludo inicial (`GETBASE`) y cola de reconexión**: envía `GETBASE` al
+  conectar para que el firmware salga al instante del modo autónomo, vacía las
+  escrituras acumuladas mientras el deck estuvo desconectado y registra la
+  versión del firmware.
+- **Modo imagen de la pantalla ancha al pulsar**: vuelve a fijar el modo imagen
+  al pulsar la tecla 13 para que el reloj integrado del firmware no quede
+  superpuesto sobre imágenes personalizadas.
+
+### Seguridad
+
+- **Pillow 13.0.0**, la biblioteca de imágenes de las versiones publicadas, que
+  corrige problemas de seguridad conocidos de la 12.3.0.
 
 ## 1.4.0 — 2026-11-06
 

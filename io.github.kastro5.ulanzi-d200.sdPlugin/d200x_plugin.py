@@ -94,16 +94,18 @@ CHUNK_DATA = 1016  # payload bytes carried by the first packet
 HEADER = b"\x7c\x7c"
 
 CMD_SET_BUTTONS = 0x0001
+CMD_GET_BASE = 0x0003
 CMD_SET_SMALL_WINDOW = 0x0006
 CMD_SET_BRIGHTNESS = 0x000A
 CMD_SET_LABEL_STYLE = 0x000B
 CMD_IN_BUTTON = 0x0101
 CMD_IN_BUTTON_ALT = 0x0102
+CMD_IN_GET_BASE = 0x0303
 
 ICON_SIZE = 196          # native icon resolution of a single screen
 WIDE_ICON_WIDTH = 392    # the double-width screen is squeezed from 392 -> 196
 # The wide screen's real panel is 458x196 (bitfocus/companion-surface-ulanzi-
-# stream-controller), so pictures composed for it -- background, dial overlay --
+# stream-controller), so pictures composed for it -- the background --
 # are laid out at that ratio before being squeezed into the 196x196 icon.
 WIDE_SCREEN_WIDTH = 458
 
@@ -132,6 +134,9 @@ DIGITAL_CLOCK_MODES = frozenset({WINDOW_MODE_DATE_TIME_WEEKDAY, WINDOW_MODE_TIME
 # plugin's global settings and edited from the "Wide screen" property inspector.
 ACTION_WIDE_SCREEN = "io.github.kastro5.ulanzi-d200.widescreen"
 WIDE_SETTING = "wideMode"
+# Milliseconds in which a second press of the same key is ignored; 0 is off.
+REPRESS_SETTING = "repressGuard"
+MAX_REPRESS_GUARD = 2000
 # Global setting: a black border of this many pixels (of 196) around every key's
 # picture, so artwork that fills its square doesn't run into the screen's edge.
 KEY_MARGIN_SETTING = "keyMargin"
@@ -152,7 +157,6 @@ CLOCK_LOCALES = {
     "de": ("%d.%m.%Y", ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")),
     "es": ("%d/%m/%Y", ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")),
 }
-
 # Optional picture under the firmware's clock/gauges: the firmware draws them
 # over the wide cell without clearing it, so whatever we paint there once is
 # the background. Any aspect works; it is scaled to cover the wide screen.
@@ -327,11 +331,12 @@ FLUSH_DEBOUNCE = 0.35    # coalesce a burst of setImage events into one bundle
 # 0.5 s held for 2.5 min of 1- to 4-key bundles (~125 KiB) back to back without a
 # single firmware reset once bundles carry only the changed cells.
 MIN_BUNDLE_INTERVAL = float(os.environ.get("D200X_MIN_INTERVAL", "0.5"))
-# A second press of the same key within this many seconds is ignored (see
-# _on_hid_input); D200X_REPRESS_GUARD=0 turns that off.
-REPRESS_GUARD = float(os.environ.get("D200X_REPRESS_GUARD", "0.8"))
 CLOCK_INTERVAL = 2.0     # how often the CPU/RAM/GPU gauges are refreshed
 GPU_INTERVAL = 5.0       # GPU utilisation is the expensive one to sample
+# After a short reset every cell is sent again. That full bundle is the largest
+# there is and may itself reset the deck, so repeats wait longer and longer.
+RESEND_BACKOFF = (10.0, 300.0)   # seconds: first wait, longest wait
+BUNDLE_TRIES = 3         # give up on a bundle the deck keeps failing on
 RECONNECT_GRACE = 30.0   # tolerate this long of HID absence before deregistering
 SETTINGS_WAIT = 2.0      # how long the first registration waits to learn the model
 HID_READ_TIMEOUT_MS = 100  # also the longest a queued write waits to go out
@@ -341,6 +346,11 @@ HID_READ_TIMEOUT_MS = 100  # also the longest a queued write waits to go out
 KEEPALIVE_INTERVAL = 5.0
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
+# Both Windows and macOS HIDAPI expect the leading report ID byte on writes.
+NEEDS_REPORT_ID = IS_WINDOWS or IS_MACOS
+# psutil is the portable CPU/RAM source where /proc is unavailable.
+USES_PSUTIL = IS_WINDOWS or IS_MACOS
 
 logger = logging.getLogger("d200x")
 
@@ -363,11 +373,12 @@ def write_packet(dev, packet: bytes) -> None:
     """Write one 1024-byte output report.
 
     The device uses no report IDs. hidraw takes the report as-is, but the
-    Windows HID stack wants a leading report ID byte (0) -- without it hidapi
-    sends the 0x7c header as the ID and everything shifts by one byte. Reads
-    need no such care: Windows strips the ID before hidapi hands the report up.
+    Windows and macOS HID stacks want a leading report ID byte (0) -- without
+    it hidapi sends the 0x7c header as the ID and everything shifts by one byte.
+    On macOS, hidapi may also hand the leading zero back on input reports, so
+    parse_input() strips it when present.
     """
-    dev.write(b"\x00" + packet if IS_WINDOWS else packet)
+    dev.write(b"\x00" + packet if NEEDS_REPORT_ID else packet)
 
 
 def send_command(dev, command: int, payload: bytes) -> None:
@@ -388,9 +399,28 @@ def parse_input(data: bytes) -> Optional[Tuple[int, bool, Optional[int]]]:
     Returns ``(index, pressed, dial_event)`` where ``dial_event`` is None for
     normal keys and 0=release, 1=press, 2=turn left, 3=turn right for dials.
     """
+    if len(data) > 2 and data[0] == 0 and data[1:3] == HEADER:
+        data = data[1:]
     if len(data) < 12 or data[0:2] != HEADER:
         return None
     command = struct.unpack(">H", data[2:4])[0]
+    if command == CMD_IN_GET_BASE:
+        length = struct.unpack("<I", data[4:8])[0]
+        raw_json = data[8:8 + min(length, len(data) - 8)].rstrip(b"\x00")
+        version = None
+        try:
+            payload = json.loads(raw_json.decode("utf-8", errors="replace"))
+            if isinstance(payload, dict):
+                raw_version = payload.get("Dversion") or payload.get("version")
+                if isinstance(raw_version, str) and raw_version.strip():
+                    version = raw_version.strip()
+        except ValueError:
+            pass
+        if version:
+            logger.info("Deck firmware: %s", version)
+        else:
+            logger.debug("Deck GETBASE response without firmware version")
+        return None
     if command not in (CMD_IN_BUTTON, CMD_IN_BUTTON_ALT):
         return None
 
@@ -564,7 +594,7 @@ class SystemStats:
         return self._cpu(), self._memory(), self._gpu()
 
     def _cpu(self) -> int:
-        if IS_WINDOWS and psutil is not None:
+        if USES_PSUTIL and psutil is not None:
             # Like /proc/stat, the first call only sets the baseline.
             return max(0, min(100, round(psutil.cpu_percent(interval=None))))
         try:
@@ -588,7 +618,7 @@ class SystemStats:
         return max(0, min(100, round(100 * busy / total_delta)))
 
     def _memory(self) -> int:
-        if IS_WINDOWS and psutil is not None:
+        if USES_PSUTIL and psutil is not None:
             return max(0, min(100, round(psutil.virtual_memory().percent)))
         values: Dict[str, int] = {}
         try:
@@ -649,13 +679,16 @@ class HidWorker(threading.Thread):
     for ``RECONNECT_GRACE`` seconds.
     """
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, on_connect, on_disconnect, on_input):
+    def __init__(self, loop: asyncio.AbstractEventLoop, on_connect, on_reacquire, on_disconnect, on_input):
         super().__init__(name="d200x-hid", daemon=True)
         self._loop = loop
         self._on_connect = on_connect
+        self._on_reacquire = on_reacquire
         self._on_disconnect = on_disconnect
         self._on_input = on_input
         self._commands: "queue.Queue[Tuple[str, tuple]]" = queue.Queue()
+        self._retry: Optional[Tuple[str, tuple]] = None  # failed write, goes first
+        self._failures = 0
         self._stop = threading.Event()
         self._dev = None
         self._announced = False
@@ -682,10 +715,19 @@ class HidWorker(threading.Thread):
             if not devices:
                 return False
             # Prefer the vendor interface; hidraw has always listed it first,
-            # Windows makes no such promise.
-            devices.sort(key=lambda d: d.get("interface_number") != VENDOR_INTERFACE)
+            # Windows makes no such promise, and macOS hidapi may report
+            # interface_number as -1. Exclude the keyboard-emulation interface
+            # (usage page 0x01, usage 0x06) when another collection exists.
+            candidates = [
+                d for d in devices
+                if not ((d.get("usage_page") or 0) == 0x01 and (d.get("usage") or 0) == 0x06)
+            ] or devices
+            candidates.sort(key=lambda d: (
+                d.get("interface_number") != VENDOR_INTERFACE,
+                (d.get("usage_page") or 0) < 0xFF00,
+            ))
             dev = hid.device()
-            dev.open_path(devices[0]["path"])
+            dev.open_path(candidates[0]["path"])
         except Exception as exc:
             logger.debug("Open failed: %s", exc)
             return False
@@ -693,11 +735,20 @@ class HidWorker(threading.Thread):
         self._dev = dev
         self._missing_since = None
         if not self._announced:
+            # Drop stale writes queued while the deck was disconnected so
+            # _on_device_connected() sends GETBASE and style commands first.
+            while True:
+                try:
+                    self._commands.get_nowait()
+                except queue.Empty:
+                    break
+            self._retry, self._failures = None, 0
             self._announced = True
             logger.info("Deck connected")
             self._dispatch(self._on_connect)
         else:
             logger.info("Deck HID handle reacquired")
+            self._dispatch(self._on_reacquire)
         return True
 
     def _drop(self, reason: str) -> None:
@@ -721,10 +772,13 @@ class HidWorker(threading.Thread):
 
     def _run_commands(self) -> None:
         while True:
-            try:
-                kind, args = self._commands.get_nowait()
-            except queue.Empty:
-                return
+            if self._retry is not None:
+                kind, args = self._retry
+            else:
+                try:
+                    kind, args = self._commands.get_nowait()
+                except queue.Empty:
+                    return
             try:
                 if kind == "bundle":
                     send_bundle(self._dev, args[0])
@@ -733,9 +787,18 @@ class HidWorker(threading.Thread):
                     if args[0] == CMD_SET_BRIGHTNESS:
                         self._brightness = args[1]
                 self._last_write = time.monotonic()
+                self._retry, self._failures = None, 0
             except Exception as exc:
-                # Re-queue so the write survives the reconnect.
-                self._commands.put((kind, args))
+                # Keep the write for after the reconnect, ahead of the queue: a
+                # bundle carries only some cells, so an older one landing after
+                # a newer one would put old pictures back.
+                self._retry = (kind, args)
+                self._failures += 1
+                if kind == "bundle" and self._failures >= BUNDLE_TRIES:
+                    # Don't hold up everything behind it. Its cells are sent
+                    # again after the reacquire that follows.
+                    logger.warning("Gave up on a bundle after %d tries", self._failures)
+                    self._retry, self._failures = None, 0
                 self._drop(f"write: {exc}")
                 return
 
@@ -801,6 +864,9 @@ class D200XPlugin:
         # Cleared whenever the device may have lost its picture (reconnect,
         # firmware reset, model switch) so the next bundle is a full one.
         self._sent_cells: Dict[int, bytes] = {}
+        self._resend_handle: Optional[asyncio.TimerHandle] = None
+        self._last_resend = float("-inf")
+        self._resend_wait = 0.0
         self._flush_handle: Optional[asyncio.TimerHandle] = None
         self._flush_task: Optional[asyncio.Task] = None
         self._last_bundle = 0.0
@@ -809,19 +875,20 @@ class D200XPlugin:
         self._window_mode_sent: Optional[int] = None
         self._wide_setting = WIDE_DEFAULT
         self._settings_seen = False
-        self._wide_blanked = False         # is our black background in the wide cell?
+        self._wide_blanked = False         # is our background in the wide cell?
         self._wide_contexts: set = set()   # our own action sitting on the wide key
         self._stats = SystemStats()
         self._stats_cache: Tuple[int, int, int] = (0, 0, 0)
         self._model = MODELS[MODEL_DEFAULT]
         self._hid_started = False
+        self._raw_icons: Dict[int, bytes] = {}      # OpenDeck's images, to redraw on a border change
+        self._key_margin = 0
+        self._repress_guard = 0.0                   # seconds, 0 = off
+        self._last_press: Dict[int, float] = {}     # key -> monotonic time of its last press
+        self._swallowed: set = set()                # keys whose release must be dropped too
         self._background: Optional[bytes] = None    # wide-cell picture under the clock
         self._overlay: Optional[bytes] = None       # OVERLAY_FILE, rendered, while shown
         self._overlay_mtime = 0.0
-        self._raw_icons: Dict[int, bytes] = {}      # OpenDeck's images, to redraw on a border change
-        self._key_margin = 0
-        self._last_press: Dict[int, float] = {}     # key -> monotonic time of its last press
-        self._swallowed: set = set()                # keys whose release must be dropped too
 
     # -- websocket ---------------------------------------------------------- #
 
@@ -845,6 +912,7 @@ class D200XPlugin:
         self._hid = HidWorker(
             self._loop,
             lambda: self._loop.create_task(self._on_device_connected()),
+            self._on_device_reacquired,
             lambda: self._loop.create_task(self._on_device_disconnected()),
             self._on_hid_input,
         )
@@ -863,8 +931,8 @@ class D200XPlugin:
                 # wrong layout never shows up first.
                 self._loop.call_later(SETTINGS_WAIT, self._start_hid)
                 clock = self._loop.create_task(self._clock_loop())
-                overlay = self._loop.create_task(self._overlay_loop())
                 minute = self._loop.create_task(self._minute_loop())
+                overlay = self._loop.create_task(self._overlay_loop())
 
                 async for message in ws:
                     try:
@@ -874,8 +942,8 @@ class D200XPlugin:
         finally:
             if clock is not None:
                 clock.cancel()
-                overlay.cancel()
                 minute.cancel()
+                overlay.cancel()
             self._hid.stop()
         logger.info("Websocket closed, exiting")
 
@@ -916,6 +984,10 @@ class D200XPlugin:
         self._wide_blanked = False
         self._sent_cells.clear()
 
+        # Mirror Ulanzi Studio's initial GETBASE handshake so the firmware
+        # transitions immediately from standalone mode to host mode.
+        self._hid.submit("command", CMD_GET_BASE, b"")
+
         # OpenDeck bakes titles into the images it renders, so the firmware must
         # not draw labels of its own on top.
         self._hid.submit("command", CMD_SET_LABEL_STYLE, json.dumps({
@@ -936,6 +1008,26 @@ class D200XPlugin:
         else:
             await self._send({"event": "rerenderImages", "payload": self._model.id})
 
+    def _on_device_reacquired(self) -> None:
+        """The deck was away for a moment and may have lost some pictures."""
+        if self._resend_handle is not None:
+            return
+        since = time.monotonic() - self._last_resend
+        first, longest = RESEND_BACKOFF
+        if since > 2 * longest:
+            self._resend_wait = 0.0
+        delay = max(0.0, self._resend_wait - since)
+        self._resend_wait = min(max(2 * self._resend_wait, first), longest)
+        self._resend_handle = self._loop.call_later(delay, self._resend_all)
+
+    def _resend_all(self) -> None:
+        self._resend_handle = None
+        self._last_resend = time.monotonic()
+        logger.info("Sending every key again after a short reset")
+        self._sent_cells.clear()
+        self._wide_blanked = False
+        self._schedule_flush()
+
     async def _on_device_disconnected(self) -> None:
         if not self._registered:
             return
@@ -951,8 +1043,8 @@ class D200XPlugin:
         self._model = model
         # The other model has its own profile, so nothing cached carries over.
         self._icons.clear()
-        self._raw_icons.clear()
         self._sent_cells.clear()
+        self._raw_icons.clear()
         self._wide_contexts.clear()
         if registered:
             await self._register_device()
@@ -995,6 +1087,13 @@ class D200XPlugin:
         except (TypeError, ValueError):
             margin = 0
         self._set_key_margin(margin)
+        try:
+            guard = max(0, min(MAX_REPRESS_GUARD, int(settings.get(REPRESS_SETTING, 0)))) / 1000
+        except (TypeError, ValueError):
+            guard = 0.0
+        if guard != self._repress_guard:
+            self._repress_guard = guard
+            logger.info("Ignore double presses: %s", f"{guard:.1f} s" if guard else "off")
 
         mode = str(settings.get(WIDE_SETTING, WIDE_DEFAULT)).lower()
         if mode not in WIDE_MODES:
@@ -1091,7 +1190,6 @@ class D200XPlugin:
 
     def _on_hid_input(self, event: Tuple[int, bool, Optional[int]]) -> None:
         index, pressed, dial = event
-        logger.debug("Input: index %d pressed %s dial %s", index, pressed, dial)
         self._touch_activity()
 
         if dial is not None:
@@ -1108,15 +1206,21 @@ class D200XPlugin:
             else:
                 return
         elif index in SCREEN_KEYS or index in TOUCHPOINT_KEYS[:self._model.touchpoints]:
-            # A second press of the same key right after the first is dropped,
-            # release included: a key that switches pages is often tapped again
-            # because the deck shows the new page only after a moment, and that
-            # tap lands on whatever the new page has in the same place.
+            if index == WIDE_KEY and pressed and self._window_mode == WINDOW_MODE_IMAGE:
+                # The firmware toggles its local small-window page on wide-key
+                # presses; re-assert image mode immediately so its built-in
+                # clock does not stay overlaid on a custom wide-screen image.
+                self._push_window_mode("wide key pressed")
+            # A key that switches pages is often tapped again because the deck
+            # shows the new page only after a moment, and that tap lands on
+            # whatever the new page has in the same place. Off by default: it
+            # would also drop intentional fast presses (volume, undo, counters).
             if pressed:
                 now = time.monotonic()
-                if now - self._last_press.get(index, -REPRESS_GUARD) < REPRESS_GUARD:
+                last = self._last_press.get(index)
+                if self._repress_guard and last is not None and now - last < self._repress_guard:
                     self._swallowed.add(index)
-                    logger.info("Ignored a second press of key %d within %.1f s", index, REPRESS_GUARD)
+                    logger.debug("Ignored a second press of key %d", index)
                     return
                 self._last_press[index] = now
             elif index in self._swallowed:
@@ -1149,6 +1253,8 @@ class D200XPlugin:
             self._schedule_flush()
 
     async def _flush(self) -> None:
+        if not self._registered:
+            return
         wait = MIN_BUNDLE_INTERVAL - (time.monotonic() - self._last_bundle)
         if wait > 0:
             await asyncio.sleep(wait)
@@ -1204,7 +1310,7 @@ class D200XPlugin:
                     len(bundle) / 1024, "" if WIDE_KEY in omit else ", wide cell repainted")
         if WIDE_KEY not in omit:
             # This bundle paints the wide cell, so its background stops being a
-            # guess: black if that is what went out, an icon otherwise -- and an
+            # guess: ours if that is what went out, an icon otherwise -- and an
             # icon has to be cleared again once the firmware takes the cell back.
             self._wide_blanked = icons[WIDE_KEY] == under
             if mode != WINDOW_MODE_IMAGE:
@@ -1329,12 +1435,12 @@ def main() -> int:
     )
 
     required = [("hidapi", hid), ("Pillow", Image), ("websockets", websockets)]
-    if IS_WINDOWS:
+    if USES_PSUTIL:
         required.append(("psutil", psutil))
     missing = [name for name, module in required if module is None]
     if missing:
         logger.error("Missing Python packages: %s", ", ".join(missing))
-        if IS_WINDOWS:
+        if IS_WINDOWS or IS_MACOS:
             logger.error("Install them with: pip install hidapi pillow websockets psutil")
         else:
             logger.error("Install them on the host, e.g. "

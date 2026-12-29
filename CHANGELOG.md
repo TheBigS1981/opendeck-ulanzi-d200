@@ -2,34 +2,27 @@
 
 # Changelog
 
-## 1.5.1 — 2026-11-23
-
-### Fixed
-
-- **The digital clocks froze.** Unlike the old clock, the digital clocks don't
-  run on their own: they keep showing the time they were last sent. The plugin
-  now sends the time again at every minute change, where the digits change
-  anyway, so the repaint doesn't show as a blink.
-
-## 1.5.0 — 2026-11-23
+## 1.5.0 — 2026-12-28
 
 ### Added
 
+- **macOS support**: runs via `launch.sh` with a dedicated Python virtualenv
+  (`$HOME/.local/share/opendeck-ulanzi-d200/venv`, overridable via
+  `D200X_PYTHON`), handling macOS HID report-ID bytes, vendor HID interface
+  selection, and `psutil` CPU/RAM stats.
 - **Digital clocks on the wide screen**: *Digital clock*, *with date*, *with
   weekday* and *with date and weekday*, the modes Ulanzi Studio offers. Date and
-  weekday follow OpenDeck's language (English, German, Spanish).
-- **Background picture under the clock**: a `wide_background.png` in the
-  plugin's folder is drawn under the clock and gauges.
-- **Short-lived pictures on the wide screen from other programs**: a PNG
-  written to `d200x-wide-overlay.png` in the temp folder is shown for 2.5 s, for
-  example a dial's value while it's turned. See
-  [The wide screen](README.md#the-wide-screen).
-- **Idle file**: every key press and dial event touches `d200x-last-input` in
-  the temp folder, so other programs can tell how long the deck has been idle.
+  weekday follow OpenDeck's language (English, German, Spanish). These clocks
+  don't run on their own, so the plugin restates the time at every minute change.
 - **Key border**: a black border of 4, 8 or 12 pixels around every key, set in
   the Wide screen action's settings, so pictures don't run into the screen's
   edge.
-- **D200X tested on Windows 11**: keys, dials, side buttons and the wide screen.
+- **Background picture on the wide screen**: a `wide_background.png` in the
+  plugin's folder is drawn under the clocks and gauges.
+- **Ignore double presses**: an optional setting in the Wide screen action that
+  drops a second press of the same key within 0.4, 0.8 or 1.2 s, so tapping a
+  page-switching key twice doesn't also press a key on the new page. Off by
+  default.
 
 ### Changed
 
@@ -42,14 +35,20 @@
 
 ### Fixed
 
-- **A quick second tap no longer hits the next page.** A key that opens
-  another page was often tapped twice, because the deck shows the new page only
-  after a moment; the second tap then fired whatever the new page has in the same
-  place. A second press of the same key within 0.8 s is now ignored
-  (`D200X_REPRESS_GUARD` changes it, `0` turns it off).
 - **A key updated faster than 0.35 s froze the deck.** Each update restarted
   the wait for quiet, so no bundle went out until it stopped. Updates are now
   collected in fixed 0.35 s windows.
+- **Startup handshake and reconnect queue**: sends `GETBASE` on connect so the
+  firmware switches out of standalone mode immediately, drains stale writes
+  queued while disconnected, and logs the firmware version.
+- **Wide screen image mode on press**: re-asserts image mode when key 13 is
+  pressed so the firmware's built-in clock does not remain overlaid on custom
+  wide-screen images.
+
+### Security
+
+- **Pillow 13.0.0**, the image library in the release builds, which fixes known
+  security problems in 12.3.0.
 
 ## 1.4.0 — 2026-11-06
 
